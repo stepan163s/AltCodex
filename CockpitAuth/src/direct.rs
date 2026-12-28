@@ -192,6 +192,17 @@ async fn relay(
     }
     loop {
         let Some(profile) = app.select(&tid, attempted.len()).await else {
+            // Only a confirmed upstream quota rejection advances this loop.
+            if !attempted.is_empty() {
+                return (
+                    StatusCode::TOO_MANY_REQUESTS,
+                    axum::Json(json!({"error":{
+                        "type":"usage_limit_reached",
+                        "message":"AltCodex: доступный лимит исчерпан."
+                    }})),
+                )
+                    .into_response();
+            }
             return error(
                 StatusCode::TOO_MANY_REQUESTS,
                 "AltCodex: нет доступного аккаунта. Проверьте лимиты и подключение в AltCodex.",

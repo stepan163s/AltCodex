@@ -46,6 +46,11 @@ struct Profile: Identifiable, Codable {
   }
 }
 enum Phase: String, Codable {
+  case watching = "Ждёт завершения"
+  case transferring = "Передача в Codex"
+  case handedOff = "В очереди Codex"
+  case skipped = "Без отправки"
+  case uncertain = "Проверьте Codex"
   case waiting = "В очереди"
   case running = "В работе"
   case done = "Готово"
@@ -63,6 +68,8 @@ struct Chat: Identifiable, Codable {
   var account: UUID?
   var log = ""
   var retries = 0
+  var follow: FollowUp?
+  var pending: Bool { [.waiting, .running, .watching, .transferring].contains(phase) }
   var input: String {
     sent
       ? "Продолжи прерванную задачу с последнего шага. Сначала проверь результат предыдущих действий. Не повторяй выполненные операции."
@@ -88,6 +95,7 @@ struct State: Codable {
   }
   mutating func recover() {
     for i in chats.indices where chats[i].phase == .running { chats[i].phase = .paused }
+    for i in chats.indices where chats[i].phase == .transferring { chats[i].phase = .uncertain }
     for i in profiles.indices { profiles[i].checked = nil }
   }
 }
@@ -97,7 +105,7 @@ struct Recent: Identifiable {
     id = item.str("id")
     cwd = item.str("cwd")
     title = String((item.str("name").isEmpty ? item.str("preview") : item.str("name")).prefix(120))
-    if id.isEmpty || cwd.isEmpty || title.isEmpty || item.obj("status").str("type") == "active" {
+    if id.isEmpty || cwd.isEmpty || title.isEmpty {
       return nil
     }
   }

@@ -24,7 +24,7 @@ struct MenuContent: View {
       Text(p.email + "   " + p.windows.map { "\($0.remaining)%" }.joined(separator: " / "))
     }
     Text(
-      m.busy.isEmpty ? "В очереди · \(m.state.chats.filter{$0.phase == .waiting}.count)" : m.busy)
+      m.busy.isEmpty ? "В очереди · \(m.state.chats.filter{$0.pending}.count)" : m.busy)
     if m.directStatus == .listening {
       Text("Codex · " + m.directDescription)
       Button("Отключить Codex") { m.stopDirect() }
@@ -41,7 +41,7 @@ struct Dashboard: View {
   @ObservedObject var m: Controller
   var first: Bool { m.state.showWelcome }
   var idle: Bool { m.busy.isEmpty && !m.locked }
-  var waiting: Int { m.state.chats.filter { $0.phase == .waiting || $0.phase == .running }.count }
+  var waiting: Int { m.state.chats.filter { $0.pending }.count }
   var body: some View {
     Group {
       if first {
@@ -215,6 +215,11 @@ struct Dashboard: View {
     if m.locked { return "Очередь недоступна" }
     if m.state.profiles.isEmpty { return "Добавьте аккаунт" }
     if waiting == 0 { return "Готов к работе" }
+    if let watch = m.state.chats.first(where: { $0.phase == .watching }),
+      !m.state.chats.contains(where: { $0.phase == .waiting })
+    {
+      return watch.follow?.note ?? "Ждём завершения хода в Codex"
+    }
     if m.nextCheck <= Date()
       || m.state.chats.contains(where: { $0.phase == .waiting && m.state.choose($0) != nil })
     {
@@ -244,7 +249,9 @@ struct Dashboard: View {
         }
         Text(status).font(.callout).foregroundStyle(Color.mist).lineLimit(3)
       }.padding(.horizontal, 10)
-      if m.running != nil { Button("Остановить") { m.stop() }.buttonStyle(ActionStyle(wide: true)) }
+      if m.running != nil && m.busy != "Передача в Codex" {
+        Button("Остановить") { m.stop() }.buttonStyle(ActionStyle(wide: true))
+      }
     }.padding(.top, 56).padding(.horizontal, 16).padding(.bottom, 24).frame(width: 211).background(
       Color(rgb: 0x131314)
     ).background(alignment: .bottom) { Color.clear }
@@ -462,7 +469,10 @@ struct Dashboard: View {
     }
   }
   func phase(_ chat: Chat) -> some View {
-    Text(chat.phase.rawValue).font(.callout.weight(.medium)).fixedSize().foregroundStyle(
+    Text(
+      chat.phase == .watching && chat.follow?.finishedAt != nil
+        ? (m.directStatus == .listening ? "Ждёт лимита" : "Ждёт подключения") : chat.phase.rawValue
+    ).font(.callout.weight(.medium)).fixedSize().foregroundStyle(
       chat.phase == .failed
         ? Color(rgb: 0xDFA29C) : [.done, .running].contains(chat.phase) ? Color.pearl : Color.mist)
   }
@@ -503,15 +513,11 @@ struct Dashboard: View {
         Link(
           "Авторизация Cockpit Tools · CC BY-NC-SA 4.0",
           destination: URL(string: "https://github.com/jlcodes99/cockpit-tools")!)
-        Label("AltCodex 1.2.0   ·   macOS", systemImage: "info.circle").foregroundStyle(Color.mist)
+        Label("AltCodex 1.2.1   ·   macOS", systemImage: "info.circle").foregroundStyle(Color.mist)
       }.padding(1)
     }
   }
-  func compose(_ target: Recent? = nil) {
-    m.target = target
-    m.prompt = target == nil ? "" : "Продолжи с места остановки."
-    m.composing = true
-  }
+  func compose(_ target: Recent? = nil) { m.prepareMessage(target) }
   var composer: some View {
     VStack(alignment: .leading, spacing: 18) {
       close(m.target == nil ? "Новая задача" : "Продолжить чат") { m.composing = false }
@@ -540,20 +546,35 @@ struct Dashboard: View {
       Text("Сообщение для Codex").font(.headline)
       TextField("Что нужно сделать?", text: $m.prompt, axis: .vertical).lineLimit(5...10)
         .textFieldStyle(.plain).tile()
-      Text(
-        "Codex сможет менять файлы в папке проекта. Если лимиты исчерпаны, задача дождётся их сброса."
-      ).hint()
+      if m.followTurn != nil {
+        VStack(alignment: .leading, spacing: 9) {
+          Text("Сейчас в Codex выполняется задача").font(.headline)
+          Text(
+            "Дождёмся завершения текущего хода. По умолчанию сообщение уйдёт только при остановке из-за лимита."
+          ).hint()
+          Toggle("Также после обычного завершения", isOn: $m.alsoOnSuccess).toggleStyle(.switch)
+          if m.directStatus != .listening {
+            Text("Для отправки включите «Официальный Codex» в разделе «Аккаунты».").hint()
+          }
+        }.tile()
+      } else if !m.composeError.isEmpty {
+        Text(m.composeError).hint()
+      } else {
+        Text("Задача запустится при доступном лимите. Codex сможет менять файлы в папке проекта.")
+          .hint()
+      }
       Button("Добавить в очередь", systemImage: "plus") {
         m.enqueue(
           Chat(
             thread: m.target?.id, cwd: m.target?.cwd ?? m.cwd,
-            title: m.target?.title ?? String(m.prompt.prefix(80)), prompt: m.prompt))
+            title: m.target?.title ?? String(m.prompt.prefix(80)), prompt: m.prompt,
+            follow: m.followTurn.map { FollowUp(turn: $0, alsoOnSuccess: m.alsoOnSuccess) }))
         m.composing = false
         m.page = 1
       }.buttonStyle(ActionStyle(primary: true, wide: true)).keyboardShortcut(
         .return, modifiers: .command
       ).disabled(
-        (m.target == nil && m.cwd.isEmpty)
+        !m.composeError.isEmpty || (m.target == nil && m.cwd.isEmpty)
           || m.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || m.locked
           || m.state.profiles.isEmpty)
     }.padding(28).frame(width: 510).background(Color.ink)
@@ -567,6 +588,23 @@ struct Dashboard: View {
           phase(chat)
           Text(chat.cwd).lineLimit(1).truncationMode(.middle).foregroundStyle(Color.mist)
         }
+        if let follow = chat.follow, [.watching, .paused].contains(chat.phase) {
+          VStack(alignment: .leading, spacing: 10) {
+            Text(
+              follow.note
+                ?? "Ждём завершения текущего хода в Codex. При ручной остановке сообщение не уйдёт."
+            ).hint()
+            Toggle(
+              "Также после обычного завершения",
+              isOn: Binding(
+                get: { follow.alsoOnSuccess },
+                set: { value in
+                  m.state.chats[i].follow?.alsoOnSuccess = value
+                  m.save()
+                })
+            ).toggleStyle(.switch).disabled(follow.finishedAt != nil)
+          }.tile()
+        }
         ScrollView {
           VStack(alignment: .leading, spacing: 10) {
             Text(chat.prompt).fontWeight(.medium)
@@ -574,7 +612,7 @@ struct Dashboard: View {
           }.frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
         }.tile()
         HStack {
-          if chat.phase == .waiting {
+          if [.waiting, .watching].contains(chat.phase) {
             Button("Пауза") {
               m.state.chats[i].phase = .paused
               m.save()
@@ -583,13 +621,20 @@ struct Dashboard: View {
           if chat.phase == .running { Button("Остановить") { m.stop() } }
           if [.failed, .paused].contains(chat.phase) {
             Button("Возобновить") {
-              m.state.chats[i].phase = .waiting
+              if let thread = chat.thread,
+                m.state.chats.contains(where: { $0.thread == thread && $0.pending })
+              {
+                m.alert = "Чат уже в очереди."
+                return
+              }
+              m.state.chats[i].phase = chat.follow == nil ? .waiting : .watching
               m.state.chats[i].retries = 0
               m.save()
               m.nextCheck = .distantPast
             }
           }
-          if let t = chat.thread, ![.running, .waiting].contains(chat.phase) {
+          if let t = chat.thread, !chat.pending, chat.phase != .uncertain, chat.phase != .handedOff
+          {
             Button("Продолжить чат") {
               m.viewing = false
               compose(Recent(["id": t, "name": chat.title, "cwd": chat.cwd]))

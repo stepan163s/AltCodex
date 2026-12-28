@@ -17,7 +17,11 @@ let files = FileManager.default
   let root = files.homeDirectoryForCurrentUser.appendingPathComponent(
     "Library/Application Support/AltCodex")
 #endif
-let desktopHome = files.homeDirectoryForCurrentUser.appendingPathComponent(".codex")
+#if TEST
+  let desktopHome = root.appendingPathComponent("test-codex")
+#else
+  let desktopHome = files.homeDirectoryForCurrentUser.appendingPathComponent(".codex")
+#endif
 func folder(_ dir: URL) throws {
   try files.createDirectory(
     at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])

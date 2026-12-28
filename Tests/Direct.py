@@ -53,7 +53,7 @@ with tempfile.TemporaryDirectory() as tmp, http.server.ThreadingHTTPServer(('127
     (app/'MacOS').mkdir()
     shutil.copy(target/'release/direct-mock',app/'Helpers/cockpit-auth')
     (app/'Info.plist').write_text('<plist version="1.0"><dict><key>CFBundleExecutable</key><string>Check</string><key>CFBundleIdentifier</key><string>test.altcodex.direct</string></dict></plist>')
-    subprocess.run(['swiftc','-D','TEST',*[str(root/'Sources'/(name+'.swift')) for name in ['Server','Models','Direct','Controller']],str(root/'Tests/Harness.swift'),'-o',app/'MacOS/Check'],check=True)
+    subprocess.run(['swiftc','-D','TEST',*[str(root/'Sources'/(name+'.swift')) for name in ['Server','Models','Direct','Controller','TurnWatch','FollowUp']],str(root/'Tests/Harness.swift'),'-o',app/'MacOS/Check'],check=True)
     for name in ['alpha','beta','client']:
         (work/(name+'.json' if name!='client' else 'auth.json')).write_text(profile(name))
     (work/'config.toml').write_text('# original\nopenai_base_url = "http://127.0.0.1:1/v1" # original route\nchatgpt_base_url = "'+upstream+'/chat"\ncli_auth_credentials_store = "file"\n[features]\nweb_search_request = false\n')

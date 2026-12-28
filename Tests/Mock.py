@@ -1,6 +1,12 @@
 #!/usr/bin/python3
 import sys,json,pathlib
 home=pathlib.Path.cwd()
+if sys.argv[1:2]==['queue']:
+ import os
+ assert home.samefile(os.environ['CODEX_HOME']) and home.name=='test-codex'
+ assert sys.argv[1:]==['queue','--thread',(home/'thread').read_text(),'--message','Продолжить']
+ with (home/'submitted').open('a') as log:log.write('1')
+ sys.exit(0)
 def emit(**obj):
  print(json.dumps(obj),flush=True)
 for line in sys.stdin:

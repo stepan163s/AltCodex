@@ -6,6 +6,9 @@ import SwiftUI
   @Published var composing = false
   @Published var viewing = false
   @Published var prompt = ""
+  @Published var followTurn: String?
+  @Published var alsoOnSuccess = false
+  @Published var composeError = ""
   @Published var cwd = ""
   @Published var search = ""
   @Published var target: Recent?
@@ -257,13 +260,17 @@ import SwiftUI
         $0 > now
       }
       nextCheck = min(
-        now.addingTimeInterval(state.chats.contains { $0.phase == .waiting } ? 90 : 270),
+        now.addingTimeInterval(
+          state.chats.contains {
+            $0.phase == .waiting || $0.phase == .watching && $0.follow?.finishedAt != nil
+          } ? 90 : 270),
         dates.min()?.addingTimeInterval(2) ?? .distantFuture)
       save()
     }
   }
   func tick() {
     guard !locked, busy.isEmpty, !state.profiles.isEmpty else { return }
+    if checkFollowUps() { return }
     if Date() >= nextCheck {
       refresh()
       return
@@ -289,19 +296,46 @@ import SwiftUI
       picking = true
     }
   }
-  func enqueue(_ chat: Chat) {
+  func enqueue(_ input: Chat) {
+    var chat = input
     if let t = chat.thread,
-      state.chats.contains(where: { $0.thread == t && [.running, .waiting].contains($0.phase) })
+      state.chats.contains(where: { $0.thread == t && $0.pending })
     {
       alert = "Чат уже в очереди."
       return
     }
+    if state.shared, let t = chat.thread, chat.follow == nil {
+      do {
+        let turn = try TurnWatch.latest(t, home: state.history)
+        if turn.outcome == .active { chat.follow = FollowUp(turn: turn.id) }
+      } catch {
+        alert = "Не удалось проверить текущий ход. Сообщение не отправлено."
+        return
+      }
+    }
+    if chat.follow != nil { chat.phase = .watching }
     state.chats.append(chat)
     selected = chat.id
     save()
     nextCheck = .distantPast
   }
   func execute(_ i: Int, _ p: Profile) async {
+    if state.shared, let t = state.chats[i].thread, !state.chats[i].sent {
+      do {
+        let turn = try TurnWatch.latest(t, home: state.history)
+        if turn.outcome == .active {
+          state.chats[i].follow = FollowUp(turn: turn.id)
+          state.chats[i].phase = .watching
+          save()
+          return
+        }
+      } catch {
+        state.chats[i].phase = .paused
+        state.chats[i].log += "Не удалось проверить ход Codex. Сообщение не отправлено.\n"
+        save()
+        return
+      }
+    }
     state.chats[i].phase = .running
     state.chats[i].account = p.id
     guard save() else { return }
@@ -379,6 +413,15 @@ import SwiftUI
       }
       throw Failure("Остановлено")
     } catch {
+      if error.localizedDescription.contains("already has an active writer"), state.shared,
+        let t = state.chats[i].thread, let current = try? TurnWatch.latest(t, home: state.history),
+        current.outcome != .stopped, !state.chats[i].sent, !cancelled
+      {
+        state.chats[i].follow = FollowUp(
+          turn: current.id, alsoOnSuccess: current.outcome == .completed)
+        state.chats[i].phase = .watching
+        return
+      }
       state.chats[i].phase = cancelled ? .paused : .failed
       state.chats[i].log += "\n" + (cancelled ? "Остановлено" : error.localizedDescription) + "\n"
     }
