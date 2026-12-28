@@ -1,0 +1,16 @@
+.build/
+dist/
+.DS_Store
+CockpitAuth/target/
+__pycache__/
+*.pyc
+.env
+.env.*
+auth.json*
+queue.json
+direct-route.json
+oauth_pending/
+*.pem
+*.p12
+*.key
+*.log
