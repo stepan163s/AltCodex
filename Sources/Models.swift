@@ -80,6 +80,8 @@ struct State: Codable {
   var profiles: [Profile] = []
   var chats: [Chat] = []
   var skippedLogin: Bool?
+  var followAfterSuccess: Bool?
+  var defaultAlsoOnSuccess: Bool { followAfterSuccess ?? false }
   var showWelcome: Bool { skippedLogin != true && profiles.isEmpty && chats.isEmpty }
   var shared = false
   var rotate = true

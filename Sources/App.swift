@@ -476,10 +476,31 @@ struct Dashboard: View {
       chat.phase == .failed
         ? Color(rgb: 0xDFA29C) : [.done, .running].contains(chat.phase) ? Color.pearl : Color.mist)
   }
+  var followDefaults: some View {
+    VStack(alignment: .leading, spacing: 9) {
+      Text("Автопродолжение · по умолчанию").font(.headline)
+      Toggle(
+        "Также после обычного завершения",
+        isOn: Binding(
+          get: { m.state.defaultAlsoOnSuccess },
+          set: { value in
+            m.state.followAfterSuccess = value
+            m.save()
+          }
+        )
+      ).toggleStyle(.switch).disabled(m.locked)
+      Text(
+        m.state.defaultAlsoOnSuccess
+          ? "Для новых сообщений в активных чатах — после лимита или успешного завершения."
+          : "Для новых сообщений в активных чатах — только при остановке из-за лимита."
+      ).hint()
+    }.frame(maxWidth: .infinity, alignment: .leading).tile()
+  }
   var settings: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 18) {
         Text("Настройки").heading()
+        followDefaults
         directSwitch.tile()
         HStack {
           VStack(alignment: .leading, spacing: 8) {
@@ -513,7 +534,7 @@ struct Dashboard: View {
         Link(
           "Авторизация Cockpit Tools · CC BY-NC-SA 4.0",
           destination: URL(string: "https://github.com/jlcodes99/cockpit-tools")!)
-        Label("AltCodex 1.2.1   ·   macOS", systemImage: "info.circle").foregroundStyle(Color.mist)
+        Label("AltCodex 1.2.2   ·   macOS", systemImage: "info.circle").foregroundStyle(Color.mist)
       }.padding(1)
     }
   }
@@ -550,7 +571,7 @@ struct Dashboard: View {
         VStack(alignment: .leading, spacing: 9) {
           Text("Сейчас в Codex выполняется задача").font(.headline)
           Text(
-            "Дождёмся завершения текущего хода. По умолчанию сообщение уйдёт только при остановке из-за лимита."
+            "Дождёмся окончания текущего хода. При остановке из-за лимита сообщение уйдёт, когда будет доступен аккаунт."
           ).hint()
           Toggle("Также после обычного завершения", isOn: $m.alsoOnSuccess).toggleStyle(.switch)
           if m.directStatus != .listening {
@@ -559,11 +580,19 @@ struct Dashboard: View {
         }.tile()
       } else if !m.composeError.isEmpty {
         Text(m.composeError).hint()
+      } else if m.target != nil && m.state.shared {
+        followDefaults
+        Text(
+          "Сейчас в чате нет активной задачи. Кнопка ниже запустит новый ход при доступном лимите."
+        ).hint()
       } else {
         Text("Задача запустится при доступном лимите. Codex сможет менять файлы в папке проекта.")
           .hint()
       }
-      Button("Добавить в очередь", systemImage: "plus") {
+      Button(
+        m.target != nil && m.state.shared && m.followTurn == nil
+          ? "Запустить при доступном лимите" : "Добавить в очередь", systemImage: "plus"
+      ) {
         m.enqueue(
           Chat(
             thread: m.target?.id, cwd: m.target?.cwd ?? m.cwd,

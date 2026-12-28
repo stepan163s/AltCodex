@@ -65,6 +65,21 @@ import SQLite3
       let line = try JSONSerialization.data(withJSONObject: event)
       precondition(ObservedTurn.event(line)?.outcome == .stopped)
     }
+    try record("task_complete")
+    let recent = Recent(["id": thread, "cwd": root.path, "name": "test"])
+    m.prepareMessage(recent)
+    precondition(m.followTurn == nil && !m.alsoOnSuccess)
+    m.state.followAfterSuccess = true
+    precondition(m.save())
+    let saved = try JSONDecoder().decode(State.self, from: Data(contentsOf: m.file))
+    precondition(saved.defaultAlsoOnSuccess)
+    try record("task_started")
+    m.prepareMessage(recent)
+    precondition(m.followTurn == "a" && m.alsoOnSuccess)
+    m.enqueue(chat)
+    m.state.followAfterSuccess = false
+    precondition(m.state.chats[0].follow?.alsoOnSuccess == true)
+    print("OK · idle chat, stored default, per-message override")
     try start()
     let previous = try Data(contentsOf: path)
     try (previous + Data((String(repeating: "x", count: 160000) + "\n").utf8)).write(to: path)

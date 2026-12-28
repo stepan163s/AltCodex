@@ -5,7 +5,7 @@ import Foundation
   func prepareMessage(_ target: Recent?) {
     self.target = target
     followTurn = nil
-    alsoOnSuccess = false
+    alsoOnSuccess = state.defaultAlsoOnSuccess
     composeError = ""
     prompt = target == nil ? "" : "Продолжить"
     if let target, state.shared {

@@ -307,7 +307,9 @@ import SwiftUI
     if state.shared, let t = chat.thread, chat.follow == nil {
       do {
         let turn = try TurnWatch.latest(t, home: state.history)
-        if turn.outcome == .active { chat.follow = FollowUp(turn: turn.id) }
+        if turn.outcome == .active {
+          chat.follow = FollowUp(turn: turn.id, alsoOnSuccess: state.defaultAlsoOnSuccess)
+        }
       } catch {
         alert = "Не удалось проверить текущий ход. Сообщение не отправлено."
         return
@@ -324,7 +326,7 @@ import SwiftUI
       do {
         let turn = try TurnWatch.latest(t, home: state.history)
         if turn.outcome == .active {
-          state.chats[i].follow = FollowUp(turn: turn.id)
+          state.chats[i].follow = FollowUp(turn: turn.id, alsoOnSuccess: state.defaultAlsoOnSuccess)
           state.chats[i].phase = .watching
           save()
           return
@@ -418,7 +420,8 @@ import SwiftUI
         current.outcome != .stopped, !state.chats[i].sent, !cancelled
       {
         state.chats[i].follow = FollowUp(
-          turn: current.id, alsoOnSuccess: current.outcome == .completed)
+          turn: current.id,
+          alsoOnSuccess: current.outcome == .completed || state.defaultAlsoOnSuccess)
         state.chats[i].phase = .watching
         return
       }
