@@ -32,6 +32,8 @@ for line in sys.stdin:
  elif method=='turn/start':
   assert params['threadId']==tid
   text=params['input'][0]['text']
+  expected='  Сверь изменения.\nНе повторяй выполненные шаги.  ' if tid=='test-thread' else 'Продолжить'
+  assert text==expected
   reply(turn=dict(id='t'))
   if tid!='test-thread':
    import time
@@ -39,10 +41,8 @@ for line in sys.stdin:
    time.sleep(.35)
   failure=(home/'fail').exists()
   if failure:
-   assert text in ('test','Продолжить')
    (home/'blocked').touch()
   else:
-   assert text=='Продолжить'
    emit(method='item/completed',params=dict(threadId=tid,item=dict(type='agentMessage',text='success')))
   emit(method='turn/completed',params=dict(threadId=tid,turn=dict(id='t',status='failed' if failure else 'completed',error=dict(codexErrorInfo='usageLimitExceeded') if failure else None)))
  else:raise Exception(method)

@@ -83,7 +83,6 @@ struct Chat: Identifiable, Codable {
   var pending: Bool {
     [.waiting, .starting, .running, .watching, .transferring].contains(phase) || executing
   }
-  var input: String { sent ? "Продолжить" : prompt }
 }
 struct State: Codable {
   var profiles: [Profile] = []

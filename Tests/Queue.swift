@@ -21,7 +21,8 @@ import Foundation
     try Data().write(to: b.home.appendingPathComponent("blocked"))
     m.state.profiles = [a, b]
     m.state.preferred = a.id
-    m.enqueue(Chat(cwd: root.path, title: "chat", prompt: "test"))
+    let original = "  Сверь изменения.\nНе повторяй выполненные шаги.  "
+    m.enqueue(Chat(cwd: root.path, title: "chat", prompt: original))
     for _ in 0..<150 {
       m.tick()
       try await Task.sleep(for: .milliseconds(75))
@@ -49,7 +50,7 @@ import Foundation
       let row = m.state.chats[0]
       precondition(
         row.retries == attempt && row.phase == .waiting && row.account == profile.id
-          && row.input == "Продолжить" && m.state.choose(row) == nil)
+          && row.prompt == original && m.state.choose(row) == nil)
     }
     print("OK · seven consecutive quota stops, alternating profiles, automatic continuation")
     try files.removeItem(at: b.home.appendingPathComponent("fail"))
@@ -68,7 +69,7 @@ import Foundation
     m.state.rotate = false
     precondition(m.state.choose(chat) == nil)
     var restored = try JSONDecoder().decode(State.self, from: Data(contentsOf: m.file))
-    precondition(restored.chats[0].phase == .done)
+    precondition(restored.chats[0].phase == .done && restored.chats[0].prompt == original)
     restored.chats[0].phase = .running
     restored.recover()
     precondition(restored.chats[0].phase == .paused)

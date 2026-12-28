@@ -529,7 +529,7 @@ struct Dashboard: View {
       }.labelsHidden().pickerStyle(.segmented).disabled(m.locked)
       Text(
         m.state.mode == .local
-          ? "AltCodex отправит ваш текст, а после исчерпания лимита продолжит на доступном аккаунте. Чат может быть занят в Codex."
+          ? "После исчерпания лимита AltCodex повторно отправит тот же текст на доступном аккаунте. Чат может быть занят в Codex."
           : "Сообщение получает официальный клиент. После прерывания он может ждать Resume."
       ).hint()
       Text("Применяется к новым заданиям.").hint()
@@ -594,7 +594,7 @@ struct Dashboard: View {
         Link(
           "Авторизация Cockpit Tools · CC BY-NC-SA 4.0",
           destination: URL(string: "https://github.com/jlcodes99/cockpit-tools")!)
-        Label("AltCodex 1.2.5   ·   macOS", systemImage: "info.circle").foregroundStyle(Color.mist)
+        Label("AltCodex 1.2.6   ·   macOS", systemImage: "info.circle").foregroundStyle(Color.mist)
       }.padding(1)
     }
   }

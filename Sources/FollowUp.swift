@@ -151,7 +151,7 @@ import Foundation
             state.chats[i].phase = .transferring
             guard save() else { return }
             try await TurnWatch.submit(
-              thread: thread, text: state.chats[i].input, home: state.history, cli: cli)
+              thread: thread, text: state.chats[i].prompt, home: state.history, cli: cli)
             state.chats[i].phase = .handedOff
             state.chats[i].sent = true
             state.chats[i].follow?.note = nil

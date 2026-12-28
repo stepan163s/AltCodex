@@ -392,7 +392,7 @@ import SwiftUI
         "turn/start",
         [
           "threadId": tid,
-          "input": [["type": "text", "text": chat.input, "text_elements": []] as JSON],
+          "input": [["type": "text", "text": chat.prompt, "text_elements": []] as JSON],
         ])
       turnID = turn.obj("turn").str("id")
       guard !turnID.isEmpty else { throw Failure("Codex не подтвердил запуск.") }
