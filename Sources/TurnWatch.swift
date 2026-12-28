@@ -7,6 +7,7 @@ enum TurnOutcome: Equatable {
 struct ObservedTurn: Equatable {
   let id: String
   let outcome: TurnOutcome
+  var interrupted = false
   private static let lifecycle = [
     "task_started", "task_complete", "turn_aborted", "task_cancelled",
   ].map { Data($0.utf8) }
@@ -24,7 +25,9 @@ struct ObservedTurn: Equatable {
     }
     if id.isEmpty { return ObservedTurn(id: "", outcome: .stopped) }
     if kind == "task_started" { return ObservedTurn(id: id, outcome: .active) }
-    guard kind == "task_complete" else { return ObservedTurn(id: id, outcome: .stopped) }
+    guard kind == "task_complete" else {
+      return ObservedTurn(id: id, outcome: .stopped, interrupted: true)
+    }
     if payload["error"] == nil || payload["error"] is NSNull {
       return ObservedTurn(id: id, outcome: .completed)
     }
@@ -158,6 +161,40 @@ struct FollowUp: Codable {
   var finishedAt: Date?
   var note: String?
   var explicitStart: Bool?
+  var delivery: Delivery?
+  var mode: LaunchMode?
+  var retryAfter: Date?
+  var observedTurn: String?
+  enum Delivery: String, Codable {
+    case waiting = "Ждёт запуска в Codex"
+    case resume = "Проверьте Resume"
+    case external = "В работе · Codex"
+    case externalDone = "Завершено в Codex"
+    case externalStopped = "Остановлено в Codex"
+    case continued = "Новый ход в Codex"
+    case removed = "Нет в очереди Codex"
+    case unknown = "Проверьте Codex"
+
+    var hint: String {
+      switch self {
+      case .waiting:
+        return
+          "В очереди чата есть сообщение. Откройте чат в Codex и проверьте, не стоит ли очередь на паузе."
+      case .resume:
+        return
+          "После прерывания в очереди чата осталось сообщение. Если хотите его запустить, нажмите Resume над полем ввода в Codex. Пересоздание сообщения не снимает паузу."
+      case .external:
+        return
+          "В исходном чате выполняется новый ход. Таймер показывает время с момента обнаружения."
+      case .externalDone: return "Новый ход завершился в Codex. Результат доступен в исходном чате."
+      case .externalStopped: return "Ход в Codex прерван или завершился с ошибкой."
+      case .continued: return "В чате начался новый ход. Проверьте результат в Codex."
+      case .removed: return "В очереди чата нет сообщений. Начало нового хода пока не подтверждено."
+      case .unknown:
+        return "Не удалось проверить очередь Codex. Не отправляйте сообщение повторно до проверки."
+      }
+    }
+  }
 
   static func message(for turn: ObservedTurn, alsoOnSuccess: Bool) -> FollowUp {
     if turn.outcome == .active { return FollowUp(turn: turn.id, alsoOnSuccess: alsoOnSuccess) }

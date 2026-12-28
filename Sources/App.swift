@@ -211,10 +211,24 @@ struct Dashboard: View {
     }.buttonStyle(.plain)
   }
   var status: String {
+    if let chat = m.state.chats.first(where: { $0.executing }) {
+      return (chat.phase == .running ? "В работе" : "В работе в Codex") + "\n" + chat.title
+    }
     if !m.busy.isEmpty { return m.busy }
     if m.locked { return "Очередь недоступна" }
     if m.state.profiles.isEmpty { return "Добавьте аккаунт" }
-    if waiting == 0 { return "Готов к работе" }
+    if waiting == 0 {
+      if m.state.chats.contains(where: { $0.phase == .handedOff && $0.follow?.delivery == .resume })
+      {
+        return "Проверьте Resume в Codex"
+      }
+      return "Готов к работе"
+    }
+    if let queued = m.state.chats.first(where: {
+      $0.phase == .waiting && $0.sent && m.state.choose($0) == nil
+    }) {
+      return "Ждём сброса лимита\n" + queued.title
+    }
     if let watch = m.state.chats.first(where: { $0.phase == .watching }),
       !m.state.chats.contains(where: { $0.phase == .waiting })
     {
@@ -242,7 +256,7 @@ struct Dashboard: View {
       nav(2, "Настройки", "slider.horizontal.3", 0)
       Spacer()
       HStack {
-        if idle {
+        if idle && !m.state.chats.contains(where: { $0.executing }) {
           Circle().fill(Color.mist).frame(width: 7, height: 7)
         } else {
           ProgressView().controlSize(.small)
@@ -453,8 +467,12 @@ struct Dashboard: View {
                   Image(systemName: "text.bubble").foregroundStyle(Color.mist).font(.title3)
                   VStack(alignment: .leading, spacing: 6) {
                     Text(chat.title).lineLimit(1).font(.headline)
-                    Text(chat.cwd).lineLimit(1).truncationMode(.middle).font(.callout)
-                      .foregroundStyle(Color.mist)
+                    if chat.executing {
+                      activity(chat)
+                    } else {
+                      Text(chat.cwd).lineLimit(1).truncationMode(.middle).font(.callout)
+                        .foregroundStyle(Color.mist)
+                    }
                   }
                   Spacer()
                   phase(chat)
@@ -468,13 +486,54 @@ struct Dashboard: View {
       }
     }
   }
+  func activity(_ chat: Chat) -> some View {
+    HStack(spacing: 6) {
+      if let date = chat.startedAt { Text(date, style: .timer).monospacedDigit().fixedSize() }
+      Text(chat.activity ?? "Выполняется в Codex").lineLimit(1)
+      if let profile = m.state.profiles.first(where: { $0.id == chat.account }) {
+        Text(profile.email).lineLimit(1)
+      }
+    }.font(.callout).foregroundStyle(Color.mist)
+  }
   func phase(_ chat: Chat) -> some View {
-    Text(
-      chat.phase == .watching && chat.follow?.finishedAt != nil
-        ? (m.directStatus == .listening ? "Ждёт лимита" : "Ждёт подключения") : chat.phase.rawValue
-    ).font(.callout.weight(.medium)).fixedSize().foregroundStyle(
-      chat.phase == .failed
-        ? Color(rgb: 0xDFA29C) : [.done, .running].contains(chat.phase) ? Color.pearl : Color.mist)
+    let waiting = chat.phase == .watching && chat.follow?.finishedAt != nil
+    let needConnection = chat.follow?.mode != .local && m.directStatus != .listening
+    let label =
+      chat.phase == .waiting && chat.sent && m.state.choose(chat) == nil
+      ? "Ждёт лимита"
+      : waiting
+        ? (chat.follow?.retryAfter != nil
+          ? "Чат занят" : needConnection ? "Ждёт подключения" : "Ждёт лимита")
+        : (chat.follow?.delivery?.rawValue ?? chat.phase.rawValue)
+    return HStack(spacing: 7) {
+      if chat.executing || chat.phase == .starting { ProgressView().controlSize(.small) }
+      Text(label).font(.callout.weight(.medium)).fixedSize().foregroundStyle(
+        chat.phase == .failed
+          ? Color(rgb: 0xDFA29C) : chat.executing || chat.phase == .done ? Color.pearl : Color.mist)
+    }
+  }
+  var modeSettings: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      Text("Запуск чатов из общей истории").font(.headline)
+      Picker(
+        "Режим запуска",
+        selection: Binding(
+          get: { m.state.mode },
+          set: { value in
+            m.state.launchMode = value
+            m.save()
+          })
+      ) {
+        Text("Самостоятельно").tag(LaunchMode.local)
+        Text("Очередь Codex").tag(LaunchMode.native)
+      }.labelsHidden().pickerStyle(.segmented).disabled(m.locked)
+      Text(
+        m.state.mode == .local
+          ? "AltCodex отправит ваш текст, а после исчерпания лимита продолжит на доступном аккаунте. Чат может быть занят в Codex."
+          : "Сообщение получает официальный клиент. После прерывания он может ждать Resume."
+      ).hint()
+      Text("Применяется к новым заданиям.").hint()
+    }.tile()
   }
   var followDefaults: some View {
     VStack(alignment: .leading, spacing: 9) {
@@ -500,6 +559,7 @@ struct Dashboard: View {
     ScrollView {
       VStack(alignment: .leading, spacing: 18) {
         Text("Настройки").heading()
+        modeSettings
         followDefaults
         directSwitch.tile()
         HStack {
@@ -534,7 +594,7 @@ struct Dashboard: View {
         Link(
           "Авторизация Cockpit Tools · CC BY-NC-SA 4.0",
           destination: URL(string: "https://github.com/jlcodes99/cockpit-tools")!)
-        Label("AltCodex 1.2.3   ·   macOS", systemImage: "info.circle").foregroundStyle(Color.mist)
+        Label("AltCodex 1.2.5   ·   macOS", systemImage: "info.circle").foregroundStyle(Color.mist)
       }.padding(1)
     }
   }
@@ -567,6 +627,11 @@ struct Dashboard: View {
       Text("Сообщение для Codex").font(.headline)
       TextField("Что нужно сделать?", text: $m.prompt, axis: .vertical).lineLimit(5...10)
         .textFieldStyle(.plain).tile()
+      if m.target != nil && m.state.shared && m.state.mode == .local && m.composeError.isEmpty {
+        Text(
+          "Самостоятельный запуск · AltCodex сможет менять файлы проекта. Если чат занят, дождёмся освобождения."
+        ).hint()
+      }
       if m.followTurn != nil {
         VStack(alignment: .leading, spacing: 9) {
           Text("Сейчас в Codex выполняется задача").font(.headline)
@@ -574,14 +639,21 @@ struct Dashboard: View {
             "Дождёмся окончания текущего хода. При остановке из-за лимита сообщение уйдёт, когда будет доступен аккаунт."
           ).hint()
           Toggle("Также после обычного завершения", isOn: $m.alsoOnSuccess).toggleStyle(.switch)
-          if m.directStatus != .listening {
+          if m.state.mode == .native && m.directStatus != .listening {
             Text("Для отправки включите «Официальный Codex» в разделе «Аккаунты».").hint()
           }
         }.tile()
       } else if !m.composeError.isEmpty {
         Text(m.composeError).hint()
-      } else if m.target != nil && m.state.shared {
-        followDefaults
+      } else if m.target != nil && m.state.shared && m.state.mode == .native {
+        if m.idleTurn?.interrupted == true {
+          Label("Предыдущий ход прерван", systemImage: "pause.circle").font(.headline)
+          Text(
+            "Codex может оставить очередь на паузе. После добавления проверьте кнопку Resume над полем ввода в чате."
+          ).hint()
+        } else {
+          followDefaults
+        }
         if m.directStatus != .listening {
           Text("Для передачи включите «Официальный Codex» в разделе «Аккаунты».").hint()
         }
@@ -593,7 +665,7 @@ struct Dashboard: View {
           .hint()
       }
       Button(
-        m.target != nil && m.state.shared && m.followTurn == nil
+        m.target != nil && m.state.shared && m.state.mode == .native && m.followTurn == nil
           ? "Передать в очередь Codex" : "Добавить в очередь", systemImage: "plus"
       ) {
         m.enqueue(
@@ -620,6 +692,12 @@ struct Dashboard: View {
         HStack {
           phase(chat)
           Text(chat.cwd).lineLimit(1).truncationMode(.middle).foregroundStyle(Color.mist)
+        }
+        if chat.executing { activity(chat) }
+        if chat.retries > 0 { Text("Остановок из-за лимита · " + String(chat.retries)).hint() }
+        if let follow = chat.follow { Text("Режим · " + (follow.mode ?? .native).rawValue).hint() }
+        if chat.phase == .handedOff, let status = chat.follow?.delivery {
+          Text(status.hint).hint().tile()
         }
         if let follow = chat.follow, [.watching, .paused].contains(chat.phase) {
           VStack(alignment: .leading, spacing: 10) {

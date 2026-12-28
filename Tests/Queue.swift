@@ -1,7 +1,8 @@
-#if !TEST
-#error("Run via test.sh with the isolated test storage.")
-#endif
 import Foundation
+
+#if !TEST
+  #error("Run via test.sh with the isolated test storage.")
+#endif
 
 @main struct Check {
   @MainActor static func main() async throws {
@@ -32,6 +33,27 @@ import Foundation
       "\(chat) \(m.alert)")
     precondition(chat.createdLocally == true)
     precondition(m.state.choose(chat) == nil)
+    // Advance the clock for alternating exhausted profiles, beyond the old retry cap.
+    for attempt in 2...7 {
+      let n = (attempt - 1) % 2
+      let profile = m.state.profiles[n]
+      if attempt == 2 { try Data().write(to: profile.home.appendingPathComponent("fail")) }
+      try files.removeItem(at: profile.home.appendingPathComponent("blocked"))
+      m.state.profiles[n].blocked = .distantPast
+      m.nextCheck = .distantPast
+      for _ in 0..<150 {
+        m.tick()
+        try await Task.sleep(for: .milliseconds(50))
+        if m.busy.isEmpty && m.state.chats[0].retries == attempt && m.nextCheck > Date() { break }
+      }
+      let row = m.state.chats[0]
+      precondition(
+        row.retries == attempt && row.phase == .waiting && row.account == profile.id
+          && row.input == "Продолжить" && m.state.choose(row) == nil)
+    }
+    print("OK · seven consecutive quota stops, alternating profiles, automatic continuation")
+    try files.removeItem(at: b.home.appendingPathComponent("fail"))
+    m.state.profiles[1].blocked = .distantPast
     try files.removeItem(at: b.home.appendingPathComponent("blocked"))
     m.nextCheck = .distantPast
     for _ in 0..<150 {

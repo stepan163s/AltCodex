@@ -10,6 +10,8 @@ import SQLite3
   @MainActor static func main() async throws {
     let m = Controller()
     defer { try? files.removeItem(at: root) }
+    precondition(m.state.mode == .local)
+    m.state.launchMode = .native
     m.state.shared = true
     let home = m.state.history
     let thread = UUID().uuidString
@@ -133,12 +135,67 @@ import SQLite3
     precondition(m.checkFollowUps())
     for _ in 0..<100 where !m.busy.isEmpty { try await Task.sleep(for: .milliseconds(50)) }
     precondition(m.state.chats[0].phase == .handedOff && m.server == nil)
+    sql("queue_1", "INSERT INTO queued_items VALUES('\(thread)')")
+    m.checkDeliveries()
+    precondition(m.state.chats[0].follow?.delivery == .waiting)
+    try record("turn_aborted")
+    m.checkDeliveries()
+    m.prepareMessage(recent)
+    precondition(m.state.chats[0].follow?.delivery == .resume && m.composeError.contains("Resume"))
+    sql("queue_1", "DELETE FROM queued_items")
+    m.checkDeliveries()
+    precondition(m.state.chats[0].follow?.delivery == .removed)
+    m.prepareMessage(recent)
+    precondition(m.idleTurn?.interrupted == true && m.composeError.isEmpty)
+    try record("task_started", id: "next")
+    m.checkDeliveries()
+    precondition(
+      m.state.chats[0].follow?.delivery == .external && m.state.chats[0].executing
+        && m.state.chats[0].startedAt != nil)
+    try record("task_complete", id: "next")
+    m.checkDeliveries()
+    precondition(m.state.chats[0].follow?.delivery == .externalDone && !m.state.chats[0].executing)
+    try record("task_complete")
+    print("OK · interrupted queue, duplicate prevention, removal and next turn")
     m.state.chats = [chat]
     await m.execute(0, m.state.profiles[0])
     precondition(m.state.chats[0].phase == .watching && m.server == nil)
     try record("task_started", id: "next")
     precondition(!m.checkFollowUps() && m.state.chats[0].phase == .skipped)
     print("OK · idle and legacy shared threads use native queue without acquiring a writer")
+    m.state.launchMode = nil
+    m.state.chats = []
+    m.directStatus = .off
+    try record("turn_aborted")
+    m.enqueue(chat)
+    precondition(m.state.chats[0].follow?.mode == .local)
+    m.state.launchMode = .native
+    m.state.chats[0].follow?.finishedAt = Date().addingTimeInterval(-6)
+    m.nextCheck = .distantFuture
+    let profile = m.state.choose(chat)!
+    try folder(profile.home)
+    let lock = profile.home.appendingPathComponent("occupied")
+    try Data().write(to: lock)
+    precondition(m.checkFollowUps())
+    for _ in 0..<100 where !m.busy.isEmpty { try await Task.sleep(for: .milliseconds(25)) }
+    precondition(
+      m.state.chats[0].phase == .watching && m.state.chats[0].follow?.retryAfter != nil
+        && !m.state.chats[0].sent)
+    try files.removeItem(at: lock)
+    m.state.chats[0].follow?.retryAfter = .distantPast
+    precondition(m.checkFollowUps())
+    var sawRunning = false
+    for _ in 0..<200 where !m.busy.isEmpty {
+      try await Task.sleep(for: .milliseconds(20))
+      let row = m.state.chats[0]
+      if row.executing && row.startedAt != nil && row.activity == "Выполняет команду" {
+        sawRunning = true
+      }
+    }
+    precondition(
+      sawRunning && m.state.chats[0].phase == .done && m.state.chats[0].log.contains("success"),
+      "\(m.state.chats[0])")
+    print("OK · default standalone, locked writer retry, live command status and completion")
     let submissions = try Data(contentsOf: log)
     precondition(submissions == Data("111".utf8))
     m.state.chats[0].phase = .transferring

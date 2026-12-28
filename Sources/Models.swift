@@ -38,12 +38,16 @@ struct Profile: Identifiable, Codable {
     let permitted =
       j.keys.contains("ordinaryUsageAllowed") ? (j["ordinaryUsageAllowed"] as? Bool == true) : known
     allowed =
-      permitted && snapshot["spendControlReached"] as? Bool != true
+      permitted && (windows.isEmpty || known) && snapshot["spendControlReached"] as? Bool != true
       && snapshot.str("rateLimitReachedType").isEmpty
     error = nil
     if let value = blocked, value <= Date() { blocked = nil }
     checked = Date()
   }
+}
+enum LaunchMode: String, Codable {
+  case local = "Самостоятельно"
+  case native = "Очередь Codex"
 }
 enum Phase: String, Codable {
   case watching = "Ждёт завершения"
@@ -52,6 +56,7 @@ enum Phase: String, Codable {
   case skipped = "Без отправки"
   case uncertain = "Проверьте Codex"
   case waiting = "В очереди"
+  case starting = "Запуск"
   case running = "В работе"
   case done = "Готово"
   case paused = "Приостановлен"
@@ -70,17 +75,22 @@ struct Chat: Identifiable, Codable {
   var retries = 0
   var follow: FollowUp?
   var createdLocally: Bool?
-  var pending: Bool { [.waiting, .running, .watching, .transferring].contains(phase) }
-  var input: String {
-    sent
-      ? "Продолжи прерванную задачу с последнего шага. Сначала проверь результат предыдущих действий. Не повторяй выполненные операции."
-      : prompt
+  var startedAt: Date?
+  var activity: String?
+  var executing: Bool {
+    phase == .running || (phase == .handedOff && follow?.delivery == .external)
   }
+  var pending: Bool {
+    [.waiting, .starting, .running, .watching, .transferring].contains(phase) || executing
+  }
+  var input: String { sent ? "Продолжить" : prompt }
 }
 struct State: Codable {
   var profiles: [Profile] = []
   var chats: [Chat] = []
   var skippedLogin: Bool?
+  var launchMode: LaunchMode?
+  var mode: LaunchMode { launchMode ?? .local }
   var followAfterSuccess: Bool?
   var defaultAlsoOnSuccess: Bool { followAfterSuccess ?? false }
   var showWelcome: Bool { skippedLogin != true && profiles.isEmpty && chats.isEmpty }
@@ -97,7 +107,9 @@ struct State: Codable {
     }
   }
   mutating func recover() {
-    for i in chats.indices where chats[i].phase == .running { chats[i].phase = .paused }
+    for i in chats.indices where [.starting, .running].contains(chats[i].phase) {
+      chats[i].phase = .paused
+    }
     for i in chats.indices where chats[i].phase == .transferring { chats[i].phase = .uncertain }
     for i in profiles.indices { profiles[i].checked = nil }
   }

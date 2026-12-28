@@ -12,10 +12,62 @@ import Foundation
     if let target, state.shared {
       do {
         let turn = try TurnWatch.latest(target.id, home: state.history)
-        if turn.outcome == .active { followTurn = turn.id } else { idleTurn = turn }
+        if try TurnWatch.queued(target.id, home: state.history) {
+          composeError =
+            turn.interrupted ? FollowUp.Delivery.resume.hint : FollowUp.Delivery.waiting.hint
+        } else if turn.outcome == .active {
+          followTurn = turn.id
+        } else {
+          idleTurn = turn
+        }
       } catch { composeError = "Не удалось проверить, завершён ли ход. Откройте историю повторно." }
     }
     composing = true
+  }
+
+  // Queue membership is observable, the desktop client's pause flag is not.
+  // Never infer that a removed message ran or resubmit it.
+  func checkDeliveries() {
+    guard !locked, state.shared else { return }
+    var checked = Set<String>()
+    for i in state.chats.indices.reversed() {
+      guard let thread = state.chats[i].thread, checked.insert(thread).inserted,
+        state.chats[i].phase == .handedOff,
+        let follow = state.chats[i].follow,
+        !([.continued, .externalDone, .externalStopped].contains(follow.delivery))
+      else { continue }
+      let status: FollowUp.Delivery
+      do {
+        let queued = try TurnWatch.queued(thread, home: state.history)
+        let turn = try TurnWatch.latest(thread, home: state.history)
+        if turn.id != follow.turn {
+          if let detected = follow.observedTurn, detected != turn.id {
+            status = .continued
+          } else if queued {
+            status = .waiting
+          } else {
+            switch turn.outcome {
+            case .active:
+              status = .external
+              if follow.observedTurn == nil {
+                state.chats[i].follow?.observedTurn = turn.id
+                state.chats[i].startedAt = Date()
+              }
+            case .completed: status = .externalDone
+            case .limited, .stopped: status = .externalStopped
+            }
+          }
+        } else if queued {
+          status = turn.interrupted ? .resume : .waiting
+        } else {
+          status = .removed
+        }
+      } catch { status = .unknown }
+      if follow.delivery != status {
+        state.chats[i].follow?.delivery = status
+        save()
+      }
+    }
   }
 
   func checkFollowUps() -> Bool {
@@ -55,11 +107,16 @@ import Foundation
           save()
           continue
         }
-        guard directStatus == .listening else {
+        if let retry = follow.retryAfter, retry > Date() { continue }
+        let local = follow.mode == .local
+        guard local || directStatus == .listening else {
           watchNote(i, "Включите «Официальный Codex» для передачи сообщения.")
           continue
         }
-        guard Date().timeIntervalSince(finished) > 2, let p = chooseDirect(thread: key, attempt: 0),
+        var context = state.chats[i]
+        if context.account == nil { context.account = bindings[key] }
+        let candidate = local ? state.choose(context) : chooseDirect(thread: key, attempt: 0)
+        guard Date().timeIntervalSince(finished) > 2, let p = candidate,
           let checked = p.checked, checked >= finished
         else {
           watchNote(i, "Ждём доступного лимита.")
@@ -70,6 +127,14 @@ import Foundation
           continue
         }
         running = state.chats[i].id
+        if local {
+          state.chats[i].follow?.retryAfter = nil
+          begin("Запуск · " + p.email) { [self] in
+            guard !cancelled, state.chats[i].phase == .watching else { return }
+            await execute(i, p, expected: turn)
+          }
+          return true
+        }
         begin("Передача в Codex") { [self] in
           defer { save() }
           do {
@@ -89,8 +154,10 @@ import Foundation
               thread: thread, text: state.chats[i].input, home: state.history, cli: cli)
             state.chats[i].phase = .handedOff
             state.chats[i].sent = true
+            state.chats[i].follow?.note = nil
+            state.chats[i].follow?.delivery = turn.interrupted ? .resume : .waiting
             state.chats[i].log +=
-              "\nСообщение добавлено в штатную очередь Codex. Откройте исходный чат в Codex, чтобы он принял сообщение.\n"
+              "\nСообщение передано в очередь Codex.\n"
           } catch {
             state.chats[i].phase = .uncertain
             state.chats[i].log += "\nПроверьте очередь Codex. Повторная отправка отключена.\n"

@@ -9,6 +9,7 @@ if sys.argv[1:2]==['queue']:
  sys.exit(0)
 def emit(**obj):
  print(json.dumps(obj),flush=True)
+tid='test-thread'
 for line in sys.stdin:
  msg=json.loads(line)
  if 'id' not in msg: continue
@@ -21,18 +22,27 @@ for line in sys.stdin:
   reply(ordinaryUsageAllowed=not blocked,rateLimits=dict(primary=dict(usedPercent=100 if blocked else 20),secondary=dict(usedPercent=5)))
  elif method=='thread/start':reply(thread=dict(id='test-thread'))
  elif method=='thread/resume':
-  assert params['threadId']=='test-thread'
-  reply(thread=dict(id='test-thread'))
+  tid=params['threadId']
+  if tid!='test-thread':
+   assert tid==(home.parent/'test-codex/thread').read_text()
+   if (home/'occupied').exists():
+    emit(id=msg['id'],error=dict(message='already has an active writer'))
+    continue
+  reply(thread=dict(id=tid))
  elif method=='turn/start':
-  assert params['threadId']=='test-thread'
+  assert params['threadId']==tid
   text=params['input'][0]['text']
   reply(turn=dict(id='t'))
+  if tid!='test-thread':
+   import time
+   emit(method='item/started',params=dict(threadId=tid,item=dict(type='commandExecution')))
+   time.sleep(.35)
   failure=(home/'fail').exists()
   if failure:
-   assert text=='test'
+   assert text in ('test','Продолжить')
    (home/'blocked').touch()
   else:
-   assert text.startswith('Продолжи')
-   emit(method='item/completed',params=dict(threadId='test-thread',item=dict(type='agentMessage',text='success')))
-  emit(method='turn/completed',params=dict(threadId='test-thread',turn=dict(id='t',status='failed' if failure else 'completed',error=dict(codexErrorInfo='usageLimitExceeded') if failure else None)))
+   assert text=='Продолжить'
+   emit(method='item/completed',params=dict(threadId=tid,item=dict(type='agentMessage',text='success')))
+  emit(method='turn/completed',params=dict(threadId=tid,turn=dict(id='t',status='failed' if failure else 'completed',error=dict(codexErrorInfo='usageLimitExceeded') if failure else None)))
  else:raise Exception(method)

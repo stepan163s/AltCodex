@@ -38,6 +38,7 @@ import SwiftUI
   init() {
     Task { [weak self] in
       while self != nil {
+        self?.checkDeliveries()
         self?.tick()
         try? await Task.sleep(for: .seconds(2))
       }
@@ -281,7 +282,7 @@ import SwiftUI
       let p = state.choose(state.chats[i])
     else { return }
     running = state.chats[i].id
-    begin("В работе · \(p.email)") { [self] in await execute(i, p) }
+    begin("Запуск · \(p.email)") { [self] in await execute(i, p) }
   }
   func list() {
     begin("Загрузка чатов") { [self] in
@@ -314,15 +315,19 @@ import SwiftUI
         return
       }
     }
-    if chat.follow != nil { chat.phase = .watching }
+    if chat.follow != nil {
+      chat.follow?.mode = state.mode
+      chat.phase = .watching
+    }
     state.chats.append(chat)
     selected = chat.id
     save()
     nextCheck = .distantPast
   }
-  func execute(_ i: Int, _ p: Profile) async {
-    // Existing shared threads belong to the official client, including old queue entries.
-    if state.shared, state.chats[i].createdLocally != true, let t = state.chats[i].thread {
+  func execute(_ i: Int, _ p: Profile, expected: ObservedTurn? = nil) async {
+    if expected == nil, state.shared, state.chats[i].createdLocally != true,
+      let t = state.chats[i].thread
+    {
       do {
         let turn = try TurnWatch.latest(t, home: state.history)
         if state.chats[i].follow == nil {
@@ -337,12 +342,15 @@ import SwiftUI
       save()
       return
     }
-    state.chats[i].phase = .running
+    state.chats[i].phase = .starting
+    state.chats[i].activity = nil
+    state.chats[i].startedAt = nil
     state.chats[i].account = p.id
     guard save() else { return }
+    var requestingWriter = false
     defer {
       save()
-      nextCheck = .distantPast
+      if state.chats[i].follow?.retryAfter == nil { nextCheck = .distantPast }
     }
     do {
       let chat = state.chats[i]
@@ -356,12 +364,27 @@ import SwiftUI
         args["threadId"] = t
         args["excludeTurns"] = true
       }
+      func unchanged() throws -> Bool {
+        guard let expected, let id = chat.thread else { return true }
+        guard try TurnWatch.latest(id, home: state.history) == expected,
+          try !TurnWatch.queued(id, home: state.history)
+        else {
+          state.chats[i].phase = .skipped
+          state.chats[i].log += "Чат уже продолжен или в Codex есть сообщение. Запуск отменён.\n"
+          return false
+        }
+        return true
+      }
+      guard try unchanged() else { return }
+      requestingWriter = expected != nil
       let thread = try await s.call(chat.thread == nil ? "thread/start" : "thread/resume", args)
         .obj("thread")
       let tid = thread.str("id")
       guard !tid.isEmpty, chat.thread == nil || tid == chat.thread,
         thread.obj("status").str("type") != "active"
       else { throw Failure("Чат занят или недоступен.") }
+      requestingWriter = false
+      guard try unchanged() else { return }
       if chat.thread == nil { state.chats[i].createdLocally = true }
       state.chats[i].thread = tid
       guard save(), !cancelled else { throw Failure("Запуск отменён.") }
@@ -374,6 +397,10 @@ import SwiftUI
       turnID = turn.obj("turn").str("id")
       guard !turnID.isEmpty else { throw Failure("Codex не подтвердил запуск.") }
       state.chats[i].sent = true
+      state.chats[i].phase = .running
+      state.chats[i].startedAt = Date()
+      state.chats[i].activity = "Ход начался"
+      busy = "В работе · " + p.email
       state.chats[i].log += "\n▶ \(p.email) · \(Date().formatted())\n"
       save()
       while !cancelled {
@@ -383,7 +410,17 @@ import SwiftUI
           throw Failure("Запрос требует участия пользователя. Откройте чат в Codex.")
         }
         guard params.str("threadId") == tid else { continue }
-        if event.str("method") == "item/completed" {
+        let method = event.str("method")
+        if method == "item/started" {
+          let names = [
+            "commandExecution": "Выполняет команду", "fileChange": "Изменяет файлы",
+            "reasoning": "Анализирует задачу", "agentMessage": "Готовит ответ",
+            "mcpToolCall": "Использует инструмент", "webSearch": "Ищет информацию",
+          ]
+          state.chats[i].activity = names[params.obj("item").str("type")] ?? "Выполняет шаг"
+        }
+        if method == "item/completed" {
+          state.chats[i].activity = "Шаг завершён"
           let item = params.obj("item")
           if item.str("type") == "agentMessage" {
             state.chats[i].log += item.str("text") + "\n"
@@ -392,22 +429,29 @@ import SwiftUI
         }
         let done = params.obj("turn")
         guard event.str("method") == "turn/completed", done.str("id") == turnID else { continue }
+        if cancelled { throw Failure("Остановлено") }
         if done.str("status") == "completed" {
           state.chats[i].phase = .done
           return
         }
         let failure = done.obj("error")
-        if ["usageLimitExceeded", "rateLimitExceeded"].contains(failure.str("codexErrorInfo")),
+        if ["usageLimitExceeded", "usage_limit_exceeded"].contains(failure.str("codexErrorInfo")),
+          !cancelled,
           let n = state.profiles.firstIndex(where: { $0.id == p.id })
         {
           state.profiles[n].blocked = Date().addingTimeInterval(90)
           state.chats[i].retries += 1
-          state.chats[i].phase = .waiting
-          state.chats[i].log += "Лимит исчерпан. Проверяем доступные аккаунты.\n"
-          if state.chats[i].retries >= max(4, state.profiles.count * 2) {
-            state.chats[i].phase = .paused
-            state.chats[i].log += "Пауза после повторных отказов Codex.\n"
+          state.chats[i].activity = nil
+          state.chats[i].startedAt = nil
+          if expected != nil {
+            state.chats[i].follow = FollowUp(
+              turn: turnID, finishedAt: Date(), note: "Лимит исчерпан. Проверяем аккаунты.",
+              explicitStart: true, mode: .local)
+            state.chats[i].phase = .watching
+          } else {
+            state.chats[i].phase = .waiting
           }
+          state.chats[i].log += "Лимит исчерпан. Проверяем доступные аккаунты.\n"
           return
         }
         throw Failure(
@@ -415,6 +459,15 @@ import SwiftUI
       }
       throw Failure("Остановлено")
     } catch {
+      if requestingWriter, !cancelled,
+        error.localizedDescription.contains("already has an active writer")
+      {
+        state.chats[i].phase = .watching
+        state.chats[i].follow?.retryAfter = Date().addingTimeInterval(12)
+        state.chats[i].follow?.note =
+          "Чат занят. Освободите его в Codex. AltCodex повторит запуск автоматически."
+        return
+      }
       state.chats[i].phase = cancelled ? .paused : .failed
       state.chats[i].log += "\n" + (cancelled ? "Остановлено" : error.localizedDescription) + "\n"
     }
