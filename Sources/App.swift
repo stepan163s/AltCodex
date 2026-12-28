@@ -534,7 +534,7 @@ struct Dashboard: View {
         Link(
           "Авторизация Cockpit Tools · CC BY-NC-SA 4.0",
           destination: URL(string: "https://github.com/jlcodes99/cockpit-tools")!)
-        Label("AltCodex 1.2.2   ·   macOS", systemImage: "info.circle").foregroundStyle(Color.mist)
+        Label("AltCodex 1.2.3   ·   macOS", systemImage: "info.circle").foregroundStyle(Color.mist)
       }.padding(1)
     }
   }
@@ -582,8 +582,11 @@ struct Dashboard: View {
         Text(m.composeError).hint()
       } else if m.target != nil && m.state.shared {
         followDefaults
+        if m.directStatus != .listening {
+          Text("Для передачи включите «Официальный Codex» в разделе «Аккаунты».").hint()
+        }
         Text(
-          "Сейчас в чате нет активной задачи. Кнопка ниже запустит новый ход при доступном лимите."
+          "Задача не выполняется. При доступном лимите сообщение попадёт в очередь Codex. Оставьте чат открытым."
         ).hint()
       } else {
         Text("Задача запустится при доступном лимите. Codex сможет менять файлы в папке проекта.")
@@ -591,13 +594,14 @@ struct Dashboard: View {
       }
       Button(
         m.target != nil && m.state.shared && m.followTurn == nil
-          ? "Запустить при доступном лимите" : "Добавить в очередь", systemImage: "plus"
+          ? "Передать в очередь Codex" : "Добавить в очередь", systemImage: "plus"
       ) {
         m.enqueue(
           Chat(
             thread: m.target?.id, cwd: m.target?.cwd ?? m.cwd,
             title: m.target?.title ?? String(m.prompt.prefix(80)), prompt: m.prompt,
-            follow: m.followTurn.map { FollowUp(turn: $0, alsoOnSuccess: m.alsoOnSuccess) }))
+            follow: m.followTurn.map { FollowUp(turn: $0, alsoOnSuccess: m.alsoOnSuccess) }
+              ?? m.idleTurn.map { FollowUp.message(for: $0, alsoOnSuccess: false) }))
         m.composing = false
         m.page = 1
       }.buttonStyle(ActionStyle(primary: true, wide: true)).keyboardShortcut(
@@ -623,15 +627,17 @@ struct Dashboard: View {
               follow.note
                 ?? "Ждём завершения текущего хода в Codex. При ручной остановке сообщение не уйдёт."
             ).hint()
-            Toggle(
-              "Также после обычного завершения",
-              isOn: Binding(
-                get: { follow.alsoOnSuccess },
-                set: { value in
-                  m.state.chats[i].follow?.alsoOnSuccess = value
-                  m.save()
-                })
-            ).toggleStyle(.switch).disabled(follow.finishedAt != nil)
+            if follow.explicitStart != true {
+              Toggle(
+                "Также после обычного завершения",
+                isOn: Binding(
+                  get: { follow.alsoOnSuccess },
+                  set: { value in
+                    m.state.chats[i].follow?.alsoOnSuccess = value
+                    m.save()
+                  })
+              ).toggleStyle(.switch).disabled(follow.finishedAt != nil)
+            }
           }.tile()
         }
         ScrollView {

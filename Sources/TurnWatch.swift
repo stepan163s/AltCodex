@@ -157,4 +157,18 @@ struct FollowUp: Codable {
   var alsoOnSuccess = false
   var finishedAt: Date?
   var note: String?
+  var explicitStart: Bool?
+
+  static func message(for turn: ObservedTurn, alsoOnSuccess: Bool) -> FollowUp {
+    if turn.outcome == .active { return FollowUp(turn: turn.id, alsoOnSuccess: alsoOnSuccess) }
+    return FollowUp(
+      turn: turn.id, finishedAt: Date(), note: "Проверяем лимиты перед передачей в Codex.",
+      explicitStart: true)
+  }
+  func decision(_ current: ObservedTurn) -> FollowDecision {
+    if explicitStart == true {
+      return current.id == turn && current.outcome != .active ? .send : .superseded
+    }
+    return current.decision(for: turn, alsoOnSuccess: alsoOnSuccess)
+  }
 }

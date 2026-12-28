@@ -120,8 +120,27 @@ import SQLite3
       for _ in 0..<100 where !m.busy.isEmpty { try await Task.sleep(for: .milliseconds(50)) }
       precondition(m.state.chats[0].phase == .handedOff && !m.checkFollowUps())
     }
+    sql("queue_1", "DELETE FROM queued_items")
+    m.state.chats = []
+    try record("task_complete")
+    m.prepareMessage(recent)
+    precondition(m.idleTurn?.outcome == .completed)
+    m.enqueue(chat)
+    precondition(
+      m.state.chats[0].phase == .watching && m.state.chats[0].follow?.explicitStart == true)
+    m.nextCheck = .distantFuture
+    m.state.chats[0].follow?.finishedAt = Date().addingTimeInterval(-5)
+    precondition(m.checkFollowUps())
+    for _ in 0..<100 where !m.busy.isEmpty { try await Task.sleep(for: .milliseconds(50)) }
+    precondition(m.state.chats[0].phase == .handedOff && m.server == nil)
+    m.state.chats = [chat]
+    await m.execute(0, m.state.profiles[0])
+    precondition(m.state.chats[0].phase == .watching && m.server == nil)
+    try record("task_started", id: "next")
+    precondition(!m.checkFollowUps() && m.state.chats[0].phase == .skipped)
+    print("OK · idle and legacy shared threads use native queue without acquiring a writer")
     let submissions = try Data(contentsOf: log)
-    precondition(submissions == Data("11".utf8))
+    precondition(submissions == Data("111".utf8))
     m.state.chats[0].phase = .transferring
     m.state.recover()
     precondition(m.state.chats[0].phase == .uncertain && !m.checkFollowUps())

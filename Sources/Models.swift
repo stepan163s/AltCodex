@@ -69,6 +69,7 @@ struct Chat: Identifiable, Codable {
   var log = ""
   var retries = 0
   var follow: FollowUp?
+  var createdLocally: Bool?
   var pending: Bool { [.waiting, .running, .watching, .transferring].contains(phase) }
   var input: String {
     sent

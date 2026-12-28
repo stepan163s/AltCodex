@@ -5,13 +5,14 @@ import Foundation
   func prepareMessage(_ target: Recent?) {
     self.target = target
     followTurn = nil
+    idleTurn = nil
     alsoOnSuccess = state.defaultAlsoOnSuccess
     composeError = ""
     prompt = target == nil ? "" : "Продолжить"
     if let target, state.shared {
       do {
         let turn = try TurnWatch.latest(target.id, home: state.history)
-        if turn.outcome == .active { followTurn = turn.id }
+        if turn.outcome == .active { followTurn = turn.id } else { idleTurn = turn }
       } catch { composeError = "Не удалось проверить, завершён ли ход. Откройте историю повторно." }
     }
     composing = true
@@ -26,7 +27,7 @@ import Foundation
       }
       do {
         let turn = try TurnWatch.latest(thread, home: state.history)
-        switch turn.decision(for: follow.turn, alsoOnSuccess: follow.alsoOnSuccess) {
+        switch follow.decision(turn) {
         case .wait: continue
         case .stopped:
           finishWatch(i, "Задача остановлена вручную или завершилась другой ошибкой.")
@@ -85,11 +86,11 @@ import Foundation
             state.chats[i].phase = .transferring
             guard save() else { return }
             try await TurnWatch.submit(
-              thread: thread, text: state.chats[i].prompt, home: state.history, cli: cli)
+              thread: thread, text: state.chats[i].input, home: state.history, cli: cli)
             state.chats[i].phase = .handedOff
             state.chats[i].sent = true
             state.chats[i].log +=
-              "\nСообщение добавлено в штатную очередь Codex. Результат появится в исходном чате.\n"
+              "\nСообщение добавлено в штатную очередь Codex. Откройте исходный чат в Codex, чтобы он принял сообщение.\n"
           } catch {
             state.chats[i].phase = .uncertain
             state.chats[i].log += "\nПроверьте очередь Codex. Повторная отправка отключена.\n"

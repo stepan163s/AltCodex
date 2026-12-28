@@ -30,6 +30,7 @@ import Foundation
     precondition(
       chat.phase == .waiting && chat.sent && chat.thread == "test-thread" && chat.account == a.id,
       "\(chat) \(m.alert)")
+    precondition(chat.createdLocally == true)
     precondition(m.state.choose(chat) == nil)
     try files.removeItem(at: b.home.appendingPathComponent("blocked"))
     m.nextCheck = .distantPast
